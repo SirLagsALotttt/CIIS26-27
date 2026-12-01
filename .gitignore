@@ -13,3 +13,10 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+backend/.env
+backend/.venv/
+*.sqlite3
+__pycache__/
+.pytest_cache/
+**/build/
