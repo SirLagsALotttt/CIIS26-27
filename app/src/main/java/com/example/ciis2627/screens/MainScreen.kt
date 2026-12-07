@@ -1,2 +1,140 @@
 package com.example.ciis2627.screens
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ciis2627.icons.add
+import com.example.ciis2627.icons.group
+import com.example.ciis2627.icons.home
+import com.example.ciis2627.icons.map
+import com.example.ciis2627.icons.settings
+import com.example.ciis2627.theme.JoyRunTheme
+
+
+enum class DESTINATIONS(val route: String, val label: String, val icon: ImageVector ) {
+    HOME("home", "Home", home),
+    FRIENDS("friends", "Friends", group),
+    MAP("map", "Map", map)
+}
+
+@Composable
+fun MainScreen(modifier: Modifier = Modifier) {
+    val navController = rememberNavController()
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            TopBar(modifier = modifier)
+        },
+        floatingActionButton = { NewRunButton() },
+        bottomBar = {
+            BottomBar(modifier = modifier, navController = navController)
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = DESTINATIONS.HOME.route,
+            modifier = Modifier
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp)
+        ) {
+            composable(DESTINATIONS.HOME.route) { HomeScreen() }
+            composable(DESTINATIONS.MAP.route) { MapScreen() }
+            composable(DESTINATIONS.FRIENDS.route) { FriendsScreen() }
+        }
+
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TopBar (modifier: Modifier = Modifier) {
+    TopAppBar(
+        title = {
+            Text(
+                style = MaterialTheme.typography.headlineLarge,
+                text = "JoyRun"
+            )
+        },
+        actions = {
+            IconButton(
+                onClick = {}
+            ) {
+                Icon(
+                    imageVector = settings,
+                    contentDescription = "show app settings"
+                )
+            }
+        }
+    )
+}
+
+@Composable
+fun BottomBar(modifier: Modifier = Modifier, navController: NavController) {
+    NavigationBar {
+        val navBackStackEntry by navController.currentBackStackEntryAsState()
+        val currentDestination = navBackStackEntry?.destination
+
+        DESTINATIONS.entries.forEach { screen ->
+            NavigationBarItem(
+                selected = currentDestination?.route == screen.route,
+                onClick = {
+                    navController.navigate(screen.route) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                icon = { Icon(screen.icon, contentDescription = screen.label) },
+                label = { Text(screen.label) }
+            )
+        }
+    }
+}
+
+
+@Composable
+fun NewRunButton() {
+    FloatingActionButton(
+        onClick = {},
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary
+    ) {
+        Icon(
+            imageVector = add,
+            contentDescription = "Start a new Run"
+        )
+    }
+}
+
+@Preview
+@Composable
+fun MainScreenPreview() {
+    JoyRunTheme {
+        MainScreen()
+    }
+
+}

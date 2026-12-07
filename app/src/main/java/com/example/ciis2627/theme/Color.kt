@@ -1,4 +1,4 @@
-package com.example.joyrun.ui.theme
+package com.example.ciis2627.theme
 
 import androidx.compose.ui.graphics.Color
 
