@@ -1,4 +1,4 @@
-package com.example.joyrun.ui.theme
+package com.example.ciis2627.theme
 
 import android.app.Activity
 import android.os.Build
@@ -35,7 +35,7 @@ private val LightColors = lightColorScheme(
 
 
 @Composable
-fun JoyrunTheme(content: @Composable () -> Unit) {
+fun JoyRunTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = LightColors,
         typography = Typography,   // from Type.kt

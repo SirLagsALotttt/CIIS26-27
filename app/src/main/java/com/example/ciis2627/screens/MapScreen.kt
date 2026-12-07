@@ -1,4 +1,4 @@
-package com.example.joyrun.ui.screens
+package com.example.ciis2627.screens
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
