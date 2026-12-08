@@ -1,13 +1,12 @@
-
 package com.example.ciis2627
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.material3.Surface
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ciis2627.auth.AuthViewModel
@@ -17,7 +16,8 @@ import com.example.ciis2627.screens.MainScreen
 import com.example.ciis2627.ui.theme.JoyRunTheme
 import com.example.ciis2627.theme.JoyRunTheme as MainScreenTheme
 
-class MainActivity : ComponentActivity() {
+// FragmentActivity (a ComponentActivity) is needed by the Google Navigation SDK used in the run screens.
+class MainActivity : FragmentActivity() {
 
     private val authViewModel: AuthViewModel by viewModels {
         viewModelFactory {
@@ -44,15 +44,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             JoyRunTheme {
                 Surface {
-                    AuthFlow(authViewModel) { user, loading, error, logout ->
-    MainScreenTheme {
-        MainScreen(
-            userName = user.name.orEmpty(),
-            onLogout = logout,
-            authLoading = loading
-        )
-    }
-}
+                    AuthFlow(authViewModel) { user, loading, _, logout ->
+                        MainScreenTheme {
+                            MainScreen(
+                                userName = user.name.orEmpty(),
+                                onLogout = logout,
+                                authLoading = loading
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -1,5 +1,7 @@
 package com.example.ciis2627.screens
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -23,12 +25,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.ciis2627.JoyRunApp
 import com.example.ciis2627.icons.add
 import com.example.ciis2627.icons.group
 import com.example.ciis2627.icons.home
 import com.example.ciis2627.icons.map
 import com.example.ciis2627.icons.settings
 import com.example.ciis2627.theme.JoyRunTheme
+import com.example.ciis2627.ui.JoyRunTheme as VoiceNavTheme
 import androidx.compose.material3.TextButton
 
 
@@ -46,17 +50,21 @@ fun MainScreen(
     authLoading: Boolean = false
 ) {
     val navController = rememberNavController()
+    val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopBar(
-    modifier = modifier,
-    onLogout = onLogout,
-    authLoading = authLoading
-)
+                modifier = modifier,
+                onLogout = onLogout,
+                authLoading = authLoading
+            )
         },
-        floatingActionButton = { NewRunButton() },
+        floatingActionButton = {
+            // The Map tab has its own Solo Run / Group Run buttons.
+            if (currentRoute != DESTINATIONS.MAP.route) NewRunButton()
+        },
         bottomBar = {
             BottomBar(modifier = modifier, navController = navController)
         }
@@ -66,15 +74,19 @@ fun MainScreen(
             startDestination = DESTINATIONS.HOME.route,
             modifier = Modifier
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp)
+                .consumeWindowInsets(innerPadding)
         ) {
             composable(DESTINATIONS.HOME.route) {
-    HomeScreen(userName = userName)
-}
-            composable(DESTINATIONS.MAP.route) { MapScreen() }
-            composable(DESTINATIONS.FRIENDS.route) { FriendsScreen() }
+                Box(Modifier.padding(horizontal = 16.dp)) { HomeScreen(userName = userName) }
+            }
+            composable(DESTINATIONS.MAP.route) {
+                // Full-width map, no side padding.
+                VoiceNavTheme { JoyRunApp() }
+            }
+            composable(DESTINATIONS.FRIENDS.route) {
+                Box(Modifier.padding(horizontal = 16.dp)) { FriendsScreen() }
+            }
         }
-
     }
 }
 

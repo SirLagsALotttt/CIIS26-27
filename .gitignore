@@ -16,3 +16,13 @@
 .cxx
 local.properties
 .idea/deploymentTargetSelector.xml
+
+# Python backend
+backend/.env
+backend/.venv/
+*.sqlite3
+__pycache__/
+.pytest_cache/
+**/build/
+backend/dev_server.log
+backend/.dev_server.pid
