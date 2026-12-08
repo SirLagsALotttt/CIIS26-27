@@ -29,6 +29,7 @@ import com.example.ciis2627.icons.home
 import com.example.ciis2627.icons.map
 import com.example.ciis2627.icons.settings
 import com.example.ciis2627.theme.JoyRunTheme
+import androidx.compose.material3.TextButton
 
 
 enum class DESTINATIONS(val route: String, val label: String, val icon: ImageVector ) {
@@ -38,13 +39,22 @@ enum class DESTINATIONS(val route: String, val label: String, val icon: ImageVec
 }
 
 @Composable
-fun MainScreen(modifier: Modifier = Modifier) {
+fun MainScreen(
+    modifier: Modifier = Modifier,
+    userName: String = "Runner",
+    onLogout: () -> Unit = {},
+    authLoading: Boolean = false
+) {
     val navController = rememberNavController()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopBar(modifier = modifier)
+            TopBar(
+    modifier = modifier,
+    onLogout = onLogout,
+    authLoading = authLoading
+)
         },
         floatingActionButton = { NewRunButton() },
         bottomBar = {
@@ -58,7 +68,9 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
-            composable(DESTINATIONS.HOME.route) { HomeScreen() }
+            composable(DESTINATIONS.HOME.route) {
+    HomeScreen(userName = userName)
+}
             composable(DESTINATIONS.MAP.route) { MapScreen() }
             composable(DESTINATIONS.FRIENDS.route) { FriendsScreen() }
         }
@@ -69,7 +81,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TopBar (modifier: Modifier = Modifier) {
+fun TopBar(
+    modifier: Modifier = Modifier,
+    onLogout: () -> Unit = {},
+    authLoading: Boolean = false
+) {
     TopAppBar(
         title = {
             Text(
@@ -78,6 +94,13 @@ fun TopBar (modifier: Modifier = Modifier) {
             )
         },
         actions = {
+            TextButton(
+                onClick = onLogout,
+                enabled = !authLoading
+            ) {
+                Text("Log out")
+            }
+
             IconButton(
                 onClick = {}
             ) {
@@ -89,7 +112,6 @@ fun TopBar (modifier: Modifier = Modifier) {
         }
     )
 }
-
 @Composable
 fun BottomBar(modifier: Modifier = Modifier, navController: NavController) {
     NavigationBar {

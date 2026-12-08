@@ -47,13 +47,16 @@ import com.example.ciis2627.theme.JoyRunTheme
 
 
 @Composable
-fun HomeScreen(modifier: Modifier = Modifier) {
+fun HomeScreen(
+    modifier: Modifier = Modifier,
+    userName: String = "Runner"
+) {
     val layoutDirection = LocalLayoutDirection.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item { Greeting(modifier = modifier, name = "Niklas")}
+        item { Greeting(modifier = modifier, name = userName) }
         item { WeeklyProgressCard(distanceKm = 10.0f, goalKm = 30.0f, runCount = 1)}
         item { FriendsSection(friends = listOf(
             Friend(1, "Maya", isOnline = true),
