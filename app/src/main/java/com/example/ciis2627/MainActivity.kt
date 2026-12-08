@@ -16,9 +16,7 @@ import com.example.ciis2627.feature.run.LiveRunScreen
 import com.example.ciis2627.feature.run.GuidedRunScreen
 import com.example.ciis2627.ui.JoyRunTheme
 
-class MainActivity : FragmentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { JoyRunTheme { JoyRunApp() } } }
-}
+
 @Composable
 fun JoyRunApp(vm: RouteViewModel = viewModel()) {
     var demo by remember { mutableStateOf(false) }
