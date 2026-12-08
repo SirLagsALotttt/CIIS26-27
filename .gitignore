@@ -1,5 +1,6 @@
 *.iml
 .gradle
+.idea
 /local.properties
 /app/google-services.json
 /.idea/caches
@@ -14,3 +15,4 @@
 .externalNativeBuild
 .cxx
 local.properties
+.idea/deploymentTargetSelector.xml

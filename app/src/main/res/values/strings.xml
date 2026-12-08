@@ -1,4 +1,4 @@
-<resources>
+﻿<resources>
     <string name="app_name">CIIS26-27</string>
     <string name="joyrun_brand">JOYRUN</string>
     <string name="auth_welcome">Welcome to JoyRun</string>
@@ -46,4 +46,13 @@
     <string name="auth_error_provider_disabled">Email and password authentication is unavailable. Contact the JoyRun team.</string>
     <string name="auth_error_session_expired">Your session has expired. Sign out and sign in again.</string>
     <string name="auth_error_unavailable">Something went wrong. Please try again.</string>
+    <string name="title">Meeting point demo</string>
+    <string name="hint">Drag runner A or B. The number at each junction is when the last runner would get there. The point only moves when a new one is more than 30 s better (dashed ring).</string>
+    <string name="pace_label">Runner %1$c pace: %2$s</string>
+    <string name="pace_a_description">Pace of runner A</string>
+    <string name="pace_b_description">Pace of runner B</string>
+    <string name="reset">Reset</string>
+    <string name="meeting_point_line">Meeting point: everyone there in %1$s</string>
+    <string name="best_now_line">Best right now: %1$s (%2$s better, switches at more than %3$d s)</string>
+    <string name="no_meeting_point">No meeting point: the runners can\'t reach a common junction.</string>
 </resources>
