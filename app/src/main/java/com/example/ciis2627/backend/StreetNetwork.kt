@@ -1,6 +1,7 @@
 package com.example.ciis2627.backend
 
 import java.util.PriorityQueue
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -86,26 +87,130 @@ internal class StreetNetwork(private val graph: RoutingGraph) {
     }
 
     /** Shortest path distance in metres from [snap] to every reachable node (Dijkstra). */
-    fun distancesFrom(snap: StreetSnap): Map<Int, Double> {
+    fun distancesFrom(snap: StreetSnap): Map<Int, Double> = shortestPaths(snap).distances
+
+    fun distancesFrom(position: LatLon): Map<Int, Double> = snap(position)?.let(::distancesFrom).orEmpty()
+
+    /**
+     * The shortest way along the paths from [from] to [target]: [from], the point where it joins the network,
+     * the nodes passed on the way, then [target]. Its length counts the gap to the network too, like
+     * [distancesFrom]. Null if the network is empty or [target] can't be reached.
+     */
+    fun path(from: LatLon, target: PathPoint): StreetPath? {
+        val snap = snap(from) ?: return null
+        val tree = shortestPaths(snap)
+        val entry = pointOn(snap.fromId, snap.toId, snap.offsetMeters) ?: return null
+
+        // Candidate ways as (metres, points after the entry point); the shortest one wins.
+        val candidates = ArrayList<Pair<Double, List<LatLon>>>()
+        fun viaNode(node: Int, extraMeters: Double, end: LatLon?) {
+            val meters = tree.distances[node] ?: return
+            val points = tree.nodesTo(node).map { position(it) ?: return }
+            candidates += meters + extraMeters to (if (end == null) points else points + end)
+        }
+        if (target.isNode) {
+            viaNode(target.fromId, 0.0, null)
+        } else {
+            val (u, v) = target.fromId to target.toId
+            val length = lengthBetween(u, v) ?: return null
+            val x = target.offsetMeters.coerceIn(0.0, length)
+            val end = pointOn(u, v, x) ?: return null
+            viaNode(u, x, end)
+            viaNode(v, length - x, end)
+            // Already on the target's path: run straight along it.
+            if (snap.isOn(u, v)) candidates += snap.gapMeters + abs(x - snap.offsetFrom(u)) to listOf(end)
+        }
+        val (meters, points) = candidates.minByOrNull { it.first } ?: return null
+        return StreetPath(withoutRepeats(listOf(from, entry) + points), meters)
+    }
+
+    /**
+     * A way from [from] to [target] that is about [lengthMeters] long, for a runner who would otherwise arrive
+     * too early: the shortest way to a via node v and on from v to the target, with v chosen so that
+     * d(from, v) + d(v, target) is as close as possible to [lengthMeters]. Among the closest ones, ways that run
+     * back along the same streets are avoided. Returns the shortest way when that is already long enough
+     * (within [toleranceMeters]); null when the target can't be reached.
+     */
+    fun pathOfLength(from: LatLon, target: PathPoint, lengthMeters: Double, toleranceMeters: Double = 30.0): DetourPath? {
+        val shortest = path(from, target) ?: return null
+        if (shortest.lengthMeters >= lengthMeters - toleranceMeters) return DetourPath(shortest, via = null)
+
+        val snap = snap(from) ?: return null
+        val targetSnap = snapOf(target) ?: return null
+        val end = targetPosition(target) ?: return null
+        val out = shortestPaths(snap)        // from the runner to every node
+        val back = shortestPaths(targetSnap) // from the target to every node (paths are two-way)
+
+        // The via nodes that give the closest lengths; then the one with the least street run twice.
+        val closest = out.distances.mapNotNull { (node, toVia) ->
+            val fromVia = back.distances[node] ?: return@mapNotNull null
+            node to abs(toVia + fromVia - lengthMeters)
+        }.sortedBy { it.second }.take(VIA_CANDIDATES)
+        if (closest.isEmpty()) return DetourPath(shortest, via = null)
+        val via = closest.minBy { (node, miss) -> miss + repeatedMeters(out.nodesTo(node), back.nodesTo(node)) }.first
+
+        val entry = pointOn(snap.fromId, snap.toId, snap.offsetMeters) ?: return null
+        val nodes = out.nodesTo(via) + back.nodesTo(via).asReversed().drop(1)
+        val points = nodes.map { position(it) ?: return null }
+        val meters = out.distances.getValue(via) + back.distances.getValue(via)
+        return DetourPath(StreetPath(withoutRepeats(listOf(from, entry) + points + end), meters), position(via))
+    }
+
+    /** Street metres that both legs of a detour run along (the same path in either direction). */
+    private fun repeatedMeters(first: List<Int>, second: List<Int>): Double {
+        val firstEdges = first.zipWithNext { a, b -> key(a, b) }.toHashSet()
+        return second.zipWithNext { a, b -> key(a, b) }.filter { it in firstEdges }.sumOf { lengths[it] ?: 0.0 }
+    }
+
+    /** [target] as a position on the network, so shortest ways can start from it. */
+    private fun snapOf(target: PathPoint): StreetSnap? {
+        if (target.isNode) {
+            val (next, length) = neighbours(target.fromId).firstOrNull() ?: return null
+            return StreetSnap(target.fromId, next, 0.0, 0.0, length)
+        }
+        val length = lengthBetween(target.fromId, target.toId) ?: return null
+        return StreetSnap(target.fromId, target.toId, 0.0, target.offsetMeters.coerceIn(0.0, length), length)
+    }
+
+    private fun targetPosition(target: PathPoint): LatLon? =
+        if (target.isNode) position(target.fromId) else pointOn(target.fromId, target.toId, target.offsetMeters)
+
+    /** Distances from a snapped position and, per node, the node before it on the shortest way there. */
+    private class ShortestPaths(val distances: Map<Int, Double>, private val previous: Map<Int, Int>) {
+        /** Nodes from where the way enters the network up to [node]. */
+        fun nodesTo(node: Int): List<Int> = generateSequence(node) { previous[it] }.toList().asReversed()
+    }
+
+    private fun shortestPaths(snap: StreetSnap): ShortestPaths {
         val distances = HashMap<Int, Double>()
+        val previous = HashMap<Int, Int>()
         val queue = PriorityQueue<Pair<Double, Int>>(compareBy { it.first })
-        fun relax(node: Int, meters: Double) {
+        fun relax(node: Int, meters: Double, from: Int?) {
             if (meters < (distances[node] ?: Double.MAX_VALUE)) {
                 distances[node] = meters
+                if (from == null) previous.remove(node) else previous[node] = from
                 queue += meters to node
             }
         }
-        relax(snap.fromId, snap.gapMeters + snap.offsetMeters)
-        relax(snap.toId, snap.gapMeters + snap.lengthMeters - snap.offsetMeters)
+        relax(snap.fromId, snap.gapMeters + snap.offsetMeters, null)
+        relax(snap.toId, snap.gapMeters + snap.lengthMeters - snap.offsetMeters, null)
         while (queue.isNotEmpty()) {
             val (meters, node) = queue.poll()!!
             if (meters > distances.getValue(node)) continue
-            for ((next, length) in neighbours(node)) relax(next, meters + length)
+            for ((next, length) in neighbours(node)) relax(next, meters + length, node)
         }
-        return distances
+        return ShortestPaths(distances, previous)
     }
 
-    fun distancesFrom(position: LatLon): Map<Int, Double> = snap(position)?.let(::distancesFrom).orEmpty()
+    /** Drops points within a few centimetres of the one before (e.g. the entry point of a runner on the street). */
+    private fun withoutRepeats(points: List<LatLon>): List<LatLon> {
+        val kept = ArrayList<LatLon>(points.size)
+        for (p in points) {
+            val previous = kept.lastOrNull()
+            if (previous == null || LocalProjection(previous).distanceMeters(previous, p) > 0.05) kept += p
+        }
+        return kept
+    }
 
     /**
      * Length of a path. The export only gives the path's end points, so a curved path would be
@@ -121,4 +226,9 @@ internal class StreetNetwork(private val graph: RoutingGraph) {
     }
 
     private fun key(a: Int, b: Int) = if (a <= b) a to b else b to a
+
+    private companion object {
+        /** How many via nodes with the closest detour lengths are compared for repeated streets. */
+        const val VIA_CANDIDATES = 40
+    }
 }

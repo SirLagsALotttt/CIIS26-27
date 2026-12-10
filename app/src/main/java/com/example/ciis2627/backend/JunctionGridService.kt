@@ -83,10 +83,12 @@ class OrsException(val httpCode: Int, message: String) : IOException(message)
  * Note: openrouteservice documents export as unavailable on the free public API in some places and as
  * limited to 10 km² per request in others. If the public API rejects it, point [baseUrl] at a
  * self-hosted instance (for example "http://10.0.2.2:8082/ors" from the emulator).
+ * The old host api.openrouteservice.org was shut down on 2026-11-24 (HTTP 410); the API now lives under
+ * api.heigit.org/openrouteservice, as in the Python backend.
  */
 class JunctionGridService(
     private val apiKey: String,
-    private val baseUrl: String = "https://api.openrouteservice.org",
+    private val baseUrl: String = "https://api.heigit.org/openrouteservice",
     private val profile: String = "foot-walking",
     private val timeoutMillis: Int = 15_000,
 ) {
