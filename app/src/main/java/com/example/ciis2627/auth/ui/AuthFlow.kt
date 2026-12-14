@@ -14,6 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ciis2627.auth.AuthViewModel
 import com.example.ciis2627.auth.data.AuthUser
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import com.example.ciis2627.data.users.UserRepository
+import kotlinx.coroutines.CancellationException
+import android.util.Log
 
 private enum class AuthRoute { Welcome, SignIn, SignUp, ForgotPassword }
 
@@ -24,6 +29,7 @@ internal fun AuthFlow(
         { user, loading, error, logout -> TemporaryHomeScreen(user, loading, error, logout) }
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val userRepository = remember { UserRepository() }
     var route by rememberSaveable { mutableStateOf(AuthRoute.Welcome) }
     var signInEmail by rememberSaveable { mutableStateOf("") }
 
@@ -34,6 +40,22 @@ internal fun AuthFlow(
     }
 
     val user = state.user
+    LaunchedEffect(user?.uid, user?.name) {
+        val name = user?.name
+
+        if (user != null && !name.isNullOrBlank()) {
+            try {
+                userRepository.createProfileIfMissing(
+                    uid = user.uid,
+                    name = name
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("UserProfile", "Profile creation failed", e)
+            }
+        }
+    }
     BackHandler(enabled = state.loading || (user == null && route != AuthRoute.Welcome)) {
         if (!state.loading) {
             navigate(if (route == AuthRoute.SignIn) AuthRoute.Welcome else AuthRoute.SignIn)
