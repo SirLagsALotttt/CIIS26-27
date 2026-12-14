@@ -34,6 +34,7 @@ import com.example.ciis2627.icons.settings
 import com.example.ciis2627.theme.JoyRunTheme
 import com.example.ciis2627.ui.JoyRunTheme as VoiceNavTheme
 import androidx.compose.material3.TextButton
+import com.example.ciis2627.screens.friends.FriendsScreen
 
 
 enum class DESTINATIONS(val route: String, val label: String, val icon: ImageVector ) {
@@ -46,6 +47,7 @@ enum class DESTINATIONS(val route: String, val label: String, val icon: ImageVec
 fun MainScreen(
     modifier: Modifier = Modifier,
     userName: String = "Runner",
+    userId: String = "",
     onLogout: () -> Unit = {},
     authLoading: Boolean = false
 ) {
@@ -84,7 +86,7 @@ fun MainScreen(
                 VoiceNavTheme { JoyRunApp() }
             }
             composable(DESTINATIONS.FRIENDS.route) {
-                Box(Modifier.padding(horizontal = 16.dp)) { FriendsScreen() }
+                Box(Modifier.padding(horizontal = 16.dp)) { FriendsScreen(userId = userId) }
             }
         }
     }
