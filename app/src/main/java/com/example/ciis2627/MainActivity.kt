@@ -48,6 +48,7 @@ class MainActivity : FragmentActivity() {
                         MainScreenTheme {
                             MainScreen(
                                 userName = user.name.orEmpty(),
+                                userId = user.uid,
                                 onLogout = logout,
                                 authLoading = loading
                             )
