@@ -60,9 +60,10 @@ class UserRepository(
                     "displayNameLowercase" to
                             normalize(profile.displayName),
                     "weeklyGoalKm" to profile.weeklyGoalKm,
-                    "averagePaceSecondsPerKm" to
-                            profile.averagePaceSecondsPerKm,
-                    "bio" to profile.bio
+                    "bio" to profile.bio,
+                    "estimatedPaceSecondsPerKm" to
+                            profile.estimatedPaceSecondsPerKm,
+                    "runningLevel" to profile.runningLevel
                 )
             ).await()
     }
