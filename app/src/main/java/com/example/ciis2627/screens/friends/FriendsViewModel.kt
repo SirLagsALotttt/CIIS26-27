@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ciis2627.screens.friends.data.Friend
+import com.example.ciis2627.screens.friends.data.Friendships
 import com.example.ciis2627.screens.friends.data.FriendsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -23,7 +24,7 @@ import kotlinx.coroutines.launch
 
 sealed interface FriendsUiState {
     data object Loading : FriendsUiState
-    data class Success(val friends: List<Friend>) : FriendsUiState
+    data class Success(val friendships: Friendships) : FriendsUiState
     data class Error(val message: String) : FriendsUiState
 }
 
@@ -32,8 +33,6 @@ data class AddFriendUiState(
     val query: String = "",
     val results: List<Friend> = emptyList(),
     val searching: Boolean = false,
-    /** Ids of users currently being added, to disable their "Add" buttons. */
-    val adding: Set<String> = emptySet(),
 )
 
 class FriendsViewModel(
@@ -47,7 +46,11 @@ class FriendsViewModel(
     private val mutableAddState = MutableStateFlow(AddFriendUiState())
     val addState: StateFlow<AddFriendUiState> = mutableAddState.asStateFlow()
 
-    /** Message of the last failed add/remove, shown until [dismissActionError]. */
+    /** Ids of users with a running request, accept or remove, to disable their buttons. */
+    private val mutableBusyIds = MutableStateFlow<Set<String>>(emptySet())
+    val busyIds: StateFlow<Set<String>> = mutableBusyIds.asStateFlow()
+
+    /** Message of the last failed action, shown until [dismissActionError]. */
     private val mutableActionError = MutableStateFlow<String?>(null)
     val actionError: StateFlow<String?> = mutableActionError.asStateFlow()
 
@@ -62,10 +65,14 @@ class FriendsViewModel(
 
     private fun load() {
         job?.cancel()
-        job = repository.observeFriends(userId)
-            .map { friends ->
+        job = repository.observeFriendships(userId)
+            .map { friendships ->
                 FriendsUiState.Success(
-                    friends.sortedBy { it.name.lowercase() }
+                    Friendships(
+                        friends = friendships.friends.sortedByName(),
+                        incoming = friendships.incoming.sortedByName(),
+                        outgoing = friendships.outgoing.sortedByName(),
+                    )
                 ) as FriendsUiState
             }
             .onStart { emit(FriendsUiState.Loading) }
@@ -74,8 +81,7 @@ class FriendsViewModel(
             .launchIn(viewModelScope)
     }
 
-    private fun currentFriendIds(): Set<String> =
-        (state.value as? FriendsUiState.Success)?.friends?.mapTo(HashSet()) { it.id }.orEmpty()
+    private fun List<Friend>.sortedByName() = sortedBy { it.name.lowercase() }
 
     fun onSearchQueryChange(query: String) {
         mutableAddState.update { it.copy(query = query) }
@@ -88,8 +94,7 @@ class FriendsViewModel(
             mutableAddState.update { it.copy(searching = true) }
             delay(SEARCH_DEBOUNCE_MILLIS)
             try {
-                val friendIds = currentFriendIds()
-                val results = repository.searchUsers(query, userId).filterNot { it.id in friendIds }
+                val results = repository.searchUsers(query, userId)
                 mutableAddState.update { it.copy(results = results, searching = false) }
             } catch (e: CancellationException) {
                 throw e
@@ -106,31 +111,32 @@ class FriendsViewModel(
         mutableAddState.value = AddFriendUiState()
     }
 
-    fun addFriend(friend: Friend) {
-        mutableAddState.update { it.copy(adding = it.adding + friend.id) }
-        viewModelScope.launch {
-            try {
-                repository.addFriend(userId, friend)
-                // Drop the new friend from the visible results; the list itself updates via the listener.
-                mutableAddState.update { s -> s.copy(results = s.results.filterNot { it.id == friend.id }) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                mutableActionError.value = e.localizedMessage ?: "Could not add ${friend.name}"
-            } finally {
-                mutableAddState.update { it.copy(adding = it.adding - friend.id) }
-            }
-        }
+    /** Sends a friend request, or accepts the one [friend] already sent. */
+    fun sendRequest(friend: Friend) = runAction(friend, "Could not add ${friend.name}") {
+        repository.sendRequest(userId, friend)
     }
 
-    fun removeFriend(friend: Friend) {
+    fun acceptRequest(friend: Friend) = runAction(friend, "Could not accept ${friend.name}") {
+        repository.acceptRequest(userId, friend.id)
+    }
+
+    /** Removes a friend, declines their request or cancels the one sent to them. */
+    fun removeFriendship(friend: Friend) = runAction(friend, "Could not remove ${friend.name}") {
+        repository.removeFriendship(userId, friend.id)
+    }
+
+    private fun runAction(friend: Friend, fallbackError: String, action: suspend () -> Unit) {
+        if (friend.id in mutableBusyIds.value) return
+        mutableBusyIds.update { it + friend.id }
         viewModelScope.launch {
             try {
-                repository.removeFriend(userId, friend.id)
+                action()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutableActionError.value = e.localizedMessage ?: "Could not remove ${friend.name}"
+                mutableActionError.value = e.localizedMessage ?: fallbackError
+            } finally {
+                mutableBusyIds.update { it - friend.id }
             }
         }
     }

@@ -31,9 +31,9 @@ import com.example.ciis2627.icons.group
 import com.example.ciis2627.icons.home
 import com.example.ciis2627.icons.map
 import com.example.ciis2627.icons.settings
+import com.example.ciis2627.theme.JoyRunTextButton
 import com.example.ciis2627.theme.JoyRunTheme
 import com.example.ciis2627.ui.JoyRunTheme as VoiceNavTheme
-import androidx.compose.material3.TextButton
 import com.example.ciis2627.screens.friends.FriendsScreen
 
 
@@ -108,12 +108,11 @@ fun TopBar(
             )
         },
         actions = {
-            TextButton(
+            JoyRunTextButton(
+                text = "Log out",
                 onClick = onLogout,
                 enabled = !authLoading
-            ) {
-                Text("Log out")
-            }
+            )
 
             IconButton(
                 onClick = {}

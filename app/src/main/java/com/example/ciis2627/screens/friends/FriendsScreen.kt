@@ -23,12 +23,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -43,10 +48,12 @@ import com.example.ciis2627.icons.account_circle
 import com.example.ciis2627.screens.friends.data.FakeFriendsRepository
 import com.example.ciis2627.screens.friends.data.FirestoreFriendsRepository
 import com.example.ciis2627.screens.friends.data.Friend
+import com.example.ciis2627.screens.friends.data.Friendships
+import com.example.ciis2627.theme.JoyRunTextButton
 import com.example.ciis2627.theme.JoyRunTheme
 
 /**
- * Friends tab, backed by Firestore (`users/{userId}/friends`). This is the one place that picks
+ * Friends tab, backed by Firestore (`friendships` collection). This is the one place that picks
  * the data source; previews use [FakeFriendsRepository].
  */
 @Composable
@@ -62,6 +69,7 @@ fun FriendsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val addState by viewModel.addState.collectAsStateWithLifecycle()
+    val busyIds by viewModel.busyIds.collectAsStateWithLifecycle()
     val actionError by viewModel.actionError.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
@@ -73,14 +81,19 @@ fun FriendsScreen(
         onFriendClick = onFriendClick,
         onAddFriendClick = { showAddDialog = true },
         onRemoveFriendClick = { friendToRemove = it },
+        onAcceptRequest = viewModel::acceptRequest,
+        onDeleteRequest = viewModel::removeFriendship,
+        busyIds = busyIds,
         modifier = modifier,
     )
 
     if (showAddDialog) {
         AddFriendDialog(
             state = addState,
+            friendships = (state as? FriendsUiState.Success)?.friendships ?: Friendships(),
+            busyIds = busyIds,
             onQueryChange = viewModel::onSearchQueryChange,
-            onAdd = viewModel::addFriend,
+            onAdd = viewModel::sendRequest,
             onDismiss = {
                 showAddDialog = false
                 viewModel.clearSearch()
@@ -94,13 +107,13 @@ fun FriendsScreen(
             title = { Text("Remove friend") },
             text = { Text("Remove ${friend.name} from your friends?") },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.removeFriend(friend)
+                JoyRunTextButton("Remove", onClick = {
+                    viewModel.removeFriendship(friend)
                     friendToRemove = null
-                }) { Text("Remove") }
+                })
             },
             dismissButton = {
-                TextButton(onClick = { friendToRemove = null }) { Text("Cancel") }
+                JoyRunTextButton("Cancel", onClick = { friendToRemove = null })
             },
         )
     }
@@ -111,7 +124,7 @@ fun FriendsScreen(
             title = { Text("Something went wrong") },
             text = { Text(message) },
             confirmButton = {
-                TextButton(onClick = viewModel::dismissActionError) { Text("OK") }
+                JoyRunTextButton("OK", onClick = viewModel::dismissActionError)
             },
         )
     }
@@ -125,10 +138,17 @@ fun FriendsContent(
     modifier: Modifier = Modifier,
     onAddFriendClick: () -> Unit = {},
     onRemoveFriendClick: (Friend) -> Unit = {},
+    onAcceptRequest: (Friend) -> Unit = {},
+    onDeleteRequest: (Friend) -> Unit = {},
+    busyIds: Set<String> = emptySet(),
+    initialTab: FriendsTab = FriendsTab.Friends,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         when (state) {
-            FriendsUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            FriendsUiState.Loading -> CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center),
+                color = MaterialTheme.colorScheme.secondary,
+            )
 
             is FriendsUiState.Error -> Column(
                 modifier = Modifier
@@ -145,35 +165,128 @@ fun FriendsContent(
                 Button(onClick = onRetry) { Text("Retry") }
             }
 
-            is FriendsUiState.Success ->
-                if (state.friends.isEmpty()) {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = "No friends yet",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            is FriendsUiState.Success -> FriendsTabs(
+                friendships = state.friendships,
+                busyIds = busyIds,
+                onFriendClick = onFriendClick,
+                onAddFriendClick = onAddFriendClick,
+                onRemoveFriendClick = onRemoveFriendClick,
+                onAcceptRequest = onAcceptRequest,
+                onDeleteRequest = onDeleteRequest,
+                initialTab = initialTab,
+            )
+        }
+    }
+}
+
+/** Subtabs of the friends screen. */
+enum class FriendsTab { Friends, Requests }
+
+@Composable
+private fun FriendsTabs(
+    friendships: Friendships,
+    busyIds: Set<String>,
+    onFriendClick: (Friend) -> Unit,
+    onAddFriendClick: () -> Unit,
+    onRemoveFriendClick: (Friend) -> Unit,
+    onAcceptRequest: (Friend) -> Unit,
+    onDeleteRequest: (Friend) -> Unit,
+    initialTab: FriendsTab,
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
+
+    Column(Modifier.fillMaxSize()) {
+        // The default tab color is primary: lime, unreadable on this background.
+        PrimaryTabRow(
+            selectedTabIndex = selectedTab.ordinal,
+            contentColor = MaterialTheme.colorScheme.secondary,
+            indicator = {
+                TabRowDefaults.PrimaryIndicator(
+                    modifier = Modifier.tabIndicatorOffset(
+                        selectedTab.ordinal,
+                        matchContentSize = true,
+                    ),
+                    width = Dp.Unspecified,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            },
+        ) {
+            FriendsTab.entries.forEach { tab ->
+                val incomingCount = friendships.incoming.size
+                val label = when (tab) {
+                    FriendsTab.Friends -> "Friends"
+                    // Only received requests are counted: those are waiting for the user.
+                    FriendsTab.Requests ->
+                        if (incomingCount > 0) "Requests ($incomingCount)" else "Requests"
+                }
+                Tab(
+                    selected = tab == selectedTab,
+                    onClick = { selectedTab = tab },
+                    text = { Text(label) },
+                )
+            }
+        }
+        when (selectedTab) {
+            FriendsTab.Friends ->
+                if (friendships.friends.isEmpty()) {
+                    EmptyMessage("No friends yet") {
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = onAddFriendClick) { Text("Add friend") }
                     }
                 } else {
-                    FriendsList(state.friends, onFriendClick, onAddFriendClick, onRemoveFriendClick)
+                    FriendsList(
+                        friends = friendships.friends,
+                        busyIds = busyIds,
+                        onFriendClick = onFriendClick,
+                        onAddFriendClick = onAddFriendClick,
+                        onRemoveFriendClick = onRemoveFriendClick,
+                    )
+                }
+
+            FriendsTab.Requests ->
+                if (friendships.incoming.isEmpty() && friendships.outgoing.isEmpty()) {
+                    EmptyMessage("No pending requests")
+                } else {
+                    RequestsList(
+                        incoming = friendships.incoming,
+                        outgoing = friendships.outgoing,
+                        busyIds = busyIds,
+                        onAcceptRequest = onAcceptRequest,
+                        onDeleteRequest = onDeleteRequest,
+                    )
                 }
         }
     }
 }
 
 @Composable
+private fun EmptyMessage(text: String, action: @Composable () -> Unit = {}) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        action()
+    }
+}
+
+@Composable
 private fun FriendsList(
     friends: List<Friend>,
+    busyIds: Set<String>,
     onFriendClick: (Friend) -> Unit,
     onAddFriendClick: () -> Unit,
     onRemoveFriendClick: (Friend) -> Unit,
 ) {
-    LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(vertical = 8.dp),
+    ) {
         item {
             Row(
                 modifier = Modifier
@@ -187,7 +300,7 @@ private fun FriendsList(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onAddFriendClick) { Text("Add friend") }
+                JoyRunTextButton("Add friend", onClick = onAddFriendClick)
             }
         }
         items(friends, key = { it.id }) { friend ->
@@ -195,12 +308,79 @@ private fun FriendsList(
                 friend = friend,
                 onClick = { onFriendClick(friend) },
                 trailing = {
-                    TextButton(onClick = { onRemoveFriendClick(friend) }) { Text("Remove") }
+                    JoyRunTextButton(
+                        text = "Remove",
+                        onClick = { onRemoveFriendClick(friend) },
+                        enabled = friend.id !in busyIds,
+                    )
                 },
             )
             HorizontalDivider()
         }
     }
+}
+
+@Composable
+private fun RequestsList(
+    incoming: List<Friend>,
+    outgoing: List<Friend>,
+    busyIds: Set<String>,
+    onAcceptRequest: (Friend) -> Unit,
+    onDeleteRequest: (Friend) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(vertical = 8.dp),
+    ) {
+        if (incoming.isNotEmpty()) {
+            item { SectionTitle("Received (${incoming.size})") }
+            items(incoming, key = { it.id }) { user ->
+                FriendRow(
+                    friend = user,
+                    onClick = null,
+                    trailing = {
+                        val enabled = user.id !in busyIds
+                        JoyRunTextButton(
+                            text = "Decline",
+                            onClick = { onDeleteRequest(user) },
+                            enabled = enabled,
+                        )
+                        Button(onClick = { onAcceptRequest(user) }, enabled = enabled) {
+                            Text("Accept")
+                        }
+                    },
+                )
+                HorizontalDivider()
+            }
+        }
+        if (outgoing.isNotEmpty()) {
+            item { SectionTitle("Sent (${outgoing.size})") }
+            items(outgoing, key = { it.id }) { user ->
+                FriendRow(
+                    friend = user,
+                    onClick = null,
+                    trailing = {
+                        JoyRunTextButton(
+                            text = "Cancel",
+                            onClick = { onDeleteRequest(user) },
+                            enabled = user.id !in busyIds,
+                        )
+                    },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(vertical = 16.dp),
+    )
 }
 
 @Composable
@@ -241,6 +421,8 @@ private fun FriendRow(
 @Composable
 private fun AddFriendDialog(
     state: AddFriendUiState,
+    friendships: Friendships,
+    busyIds: Set<String>,
     onQueryChange: (String) -> Unit,
     onAdd: (Friend) -> Unit,
     onDismiss: () -> Unit,
@@ -255,6 +437,11 @@ private fun AddFriendDialog(
                     onValueChange = onQueryChange,
                     label = { Text("Search by name") },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.secondary,
+                        focusedLabelColor = MaterialTheme.colorScheme.secondary,
+                        cursorColor = MaterialTheme.colorScheme.secondary,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
@@ -265,7 +452,10 @@ private fun AddFriendDialog(
                 ) {
                     when {
                         state.searching ->
-                            CircularProgressIndicator(Modifier.align(Alignment.Center))
+                            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center),
+                color = MaterialTheme.colorScheme.secondary,
+            )
 
                         state.query.isNotBlank() && state.results.isEmpty() ->
                             Text(
@@ -280,10 +470,19 @@ private fun AddFriendDialog(
                                     friend = user,
                                     onClick = null,
                                     trailing = {
-                                        TextButton(
+                                        val isFriend = friendships.friends.any { it.id == user.id }
+                                        val isRequested = friendships.outgoing.any { it.id == user.id }
+                                        val isIncoming = friendships.incoming.any { it.id == user.id }
+                                        JoyRunTextButton(
+                                            text = when {
+                                                isFriend -> "Friends"
+                                                isRequested -> "Requested"
+                                                isIncoming -> "Accept"
+                                                else -> "Add"
+                                            },
                                             onClick = { onAdd(user) },
-                                            enabled = user.id !in state.adding,
-                                        ) { Text("Add") }
+                                            enabled = !isFriend && !isRequested && user.id !in busyIds,
+                                        )
                                     },
                                 )
                             }
@@ -293,7 +492,7 @@ private fun AddFriendDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            JoyRunTextButton("Done", onClick = onDismiss)
         },
     )
 }
@@ -303,10 +502,24 @@ private fun AddFriendDialog(
 private fun FriendsListPreview() {
     JoyRunTheme {
         FriendsContent(
-            state = FriendsUiState.Success(FakeFriendsRepository.sampleFriends()),
+            state = FriendsUiState.Success(FakeFriendsRepository.sampleFriendships()),
             onRetry = {},
             onFriendClick = {},
             modifier = Modifier.padding(horizontal = 16.dp),
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun FriendRequestsPreview() {
+    JoyRunTheme {
+        FriendsContent(
+            state = FriendsUiState.Success(FakeFriendsRepository.sampleFriendships()),
+            onRetry = {},
+            onFriendClick = {},
+            modifier = Modifier.padding(horizontal = 16.dp),
+            initialTab = FriendsTab.Requests,
         )
     }
 }
@@ -320,7 +533,7 @@ private fun FriendsLoadingPreview() {
 @Preview(showBackground = true)
 @Composable
 private fun FriendsEmptyPreview() {
-    JoyRunTheme { FriendsContent(FriendsUiState.Success(emptyList()), onRetry = {}, onFriendClick = {}) }
+    JoyRunTheme { FriendsContent(FriendsUiState.Success(Friendships()), onRetry = {}, onFriendClick = {}) }
 }
 
 @Preview(showBackground = true)
@@ -337,6 +550,8 @@ private fun AddFriendDialogPreview() {
     JoyRunTheme {
         AddFriendDialog(
             state = AddFriendUiState(query = "l", results = FakeFriendsRepository.sampleStrangers()),
+            friendships = FakeFriendsRepository.sampleFriendships(),
+            busyIds = emptySet(),
             onQueryChange = {},
             onAdd = {},
             onDismiss = {},
