@@ -1,6 +1,8 @@
 package com.example.ciis2627.screens.friends.data
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Source of a user's friends and friend requests.
@@ -16,6 +18,10 @@ interface FriendsRepository {
      * through the flow.
      */
     fun observeFriendships(userId: String): Flow<Friendships>
+
+    /** Only the accepted friends of [userId], without requests. Errors are thrown through the flow. */
+    fun observeFriends(userId: String): Flow<List<Friend>> =
+        observeFriendships(userId).map { it.friends }.distinctUntilChanged()
 
     /** Users whose name starts with [query], excluding [userId] itself. */
     suspend fun searchUsers(query: String, userId: String): List<Friend>

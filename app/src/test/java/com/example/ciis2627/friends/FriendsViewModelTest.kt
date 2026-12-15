@@ -10,6 +10,7 @@ import com.example.ciis2627.screens.friends.data.Friendships
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -45,6 +46,14 @@ class FriendsViewModelTest {
             userId = "me",
         )
         assertEquals(Friendships(listOf(anna), listOf(ben), listOf(cleo)), result)
+    }
+
+    @Test
+    fun observeFriendsLeavesOutRequests() = runTest {
+        val repository = FakeFriendsRepository(
+            Friendships(friends = listOf(anna), incoming = listOf(ben), outgoing = listOf(cleo))
+        )
+        assertEquals(listOf(anna), repository.observeFriends("me").first())
     }
 
     @Test
