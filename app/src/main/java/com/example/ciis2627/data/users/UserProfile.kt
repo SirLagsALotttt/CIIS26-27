@@ -6,5 +6,7 @@ data class UserProfile(
     val displayNameLowercase: String = "",
     val weeklyGoalKm: Double = 0.0,
     val averagePaceSecondsPerKm: Int = 0,
-    val bio: String = ""
+    val bio: String = "",
+    val estimatedPaceSecondsPerKm: Int = 0,
+    val runningLevel: String = ""
 )

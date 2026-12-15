@@ -35,8 +35,12 @@ import com.example.ciis2627.theme.JoyRunTextButton
 import com.example.ciis2627.theme.JoyRunTheme
 import com.example.ciis2627.ui.JoyRunTheme as VoiceNavTheme
 import com.example.ciis2627.screens.friends.FriendsScreen
-
-
+import com.example.ciis2627.screens.profile.ProfileScreen
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import com.example.ciis2627.R
 enum class DESTINATIONS(val route: String, val label: String, val icon: ImageVector ) {
     HOME("home", "Home", home),
     FRIENDS("friends", "Friends", group),
@@ -53,19 +57,41 @@ fun MainScreen(
 ) {
     val navController = rememberNavController()
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
+    val goHome: () -> Unit = {
+        if (navController.currentDestination?.route != "home") {
+            if (!navController.popBackStack("home", false)) {
+                navController.navigate("home") {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopBar(
                 modifier = modifier,
-                onLogout = onLogout,
-                authLoading = authLoading
+                isProfileSelected = currentRoute == "profile",
+                onHomeClick = goHome,
+                onProfileClick = {
+                    if (currentRoute == "profile") {
+                        goHome()
+                    } else {
+                        navController.navigate("profile") {
+                            launchSingleTop = true
+                        }
+                    }
+                }
             )
         },
         floatingActionButton = {
-            // The Map tab has its own Solo Run / Group Run buttons.
-            if (currentRoute != DESTINATIONS.MAP.route) NewRunButton()
+            if (
+                currentRoute != DESTINATIONS.MAP.route &&
+                currentRoute != "profile"
+            ) {
+                NewRunButton()
+            }
         },
         bottomBar = {
             BottomBar(modifier = modifier, navController = navController)
@@ -88,6 +114,13 @@ fun MainScreen(
             composable(DESTINATIONS.FRIENDS.route) {
                 Box(Modifier.padding(horizontal = 16.dp)) { FriendsScreen(userId = userId) }
             }
+            composable("profile") {
+                ProfileScreen(
+                    userId = userId,
+                    onLogout = onLogout,
+                    authLoading = authLoading
+                )
+            }
         }
     }
 }
@@ -97,29 +130,36 @@ fun MainScreen(
 @Composable
 fun TopBar(
     modifier: Modifier = Modifier,
-    onLogout: () -> Unit = {},
-    authLoading: Boolean = false
+    onProfileClick: () -> Unit = {},
+    onHomeClick: () -> Unit = {},
+    isProfileSelected: Boolean = false
 ) {
+    val darkGreen = Color(0xFF234B35)
+
     TopAppBar(
+        modifier = modifier,
         title = {
             Text(
+                text = "JoyRun",
                 style = MaterialTheme.typography.headlineLarge,
-                text = "JoyRun"
+                modifier = Modifier.clickable {
+                    onHomeClick()
+                }
             )
         },
         actions = {
-            JoyRunTextButton(
-                text = "Log out",
-                onClick = onLogout,
-                enabled = !authLoading
-            )
-
             IconButton(
-                onClick = {}
+                onClick = onProfileClick,
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = if (isProfileSelected)
+                        darkGreen else Color.Transparent,
+                    contentColor = if (isProfileSelected)
+                        Color.White else darkGreen
+                )
             ) {
                 Icon(
-                    imageVector = settings,
-                    contentDescription = "show app settings"
+                    painter = painterResource(R.drawable.ic_profile),
+                    contentDescription = "My profile"
                 )
             }
         }
@@ -135,12 +175,22 @@ fun BottomBar(modifier: Modifier = Modifier, navController: NavController) {
             NavigationBarItem(
                 selected = currentDestination?.route == screen.route,
                 onClick = {
-                    navController.navigate(screen.route) {
-                        popUpTo(navController.graph.findStartDestination().id) {
-                            saveState = true
+                    if (screen == DESTINATIONS.HOME) {
+                        if (currentDestination?.route != screen.route) {
+                            if (!navController.popBackStack(screen.route, false)) {
+                                navController.navigate(screen.route) {
+                                    launchSingleTop = true
+                                }
+                            }
                         }
-                        launchSingleTop = true
-                        restoreState = true
+                    } else {
+                        navController.navigate(screen.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 },
                 icon = { Icon(screen.icon, contentDescription = screen.label) },
