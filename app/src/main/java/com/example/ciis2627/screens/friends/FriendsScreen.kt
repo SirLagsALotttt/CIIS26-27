@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TabRowDefaults
@@ -44,7 +45,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import com.example.ciis2627.icons.account_circle
+import com.example.ciis2627.screens.BottomBar
+import com.example.ciis2627.screens.DESTINATIONS
 import com.example.ciis2627.screens.friends.data.FakeFriendsRepository
 import com.example.ciis2627.screens.friends.data.FirestoreFriendsRepository
 import com.example.ciis2627.screens.friends.data.Friend
@@ -497,10 +503,31 @@ private fun AddFriendDialog(
     )
 }
 
+/** Shows [content] like MainScreen does: app background and navigation bar with Friends selected. */
+@Composable
+private fun PreviewTheme(content: @Composable () -> Unit) {
+    val navController = rememberNavController()
+    JoyRunTheme {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.surface,
+            bottomBar = { BottomBar(navController = navController) },
+        ) { innerPadding ->
+            // The navigation bar reads the selected item from the current destination.
+            NavHost(
+                navController = navController,
+                startDestination = DESTINATIONS.FRIENDS.route,
+                modifier = Modifier.padding(innerPadding),
+            ) {
+                composable(DESTINATIONS.FRIENDS.route) { content() }
+            }
+        }
+    }
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun FriendsListPreview() {
-    JoyRunTheme {
+    PreviewTheme {
         FriendsContent(
             state = FriendsUiState.Success(FakeFriendsRepository.sampleFriendships()),
             onRetry = {},
@@ -513,7 +540,7 @@ private fun FriendsListPreview() {
 @Preview(showBackground = true)
 @Composable
 private fun FriendRequestsPreview() {
-    JoyRunTheme {
+    PreviewTheme {
         FriendsContent(
             state = FriendsUiState.Success(FakeFriendsRepository.sampleFriendships()),
             onRetry = {},
@@ -527,19 +554,19 @@ private fun FriendRequestsPreview() {
 @Preview(showBackground = true)
 @Composable
 private fun FriendsLoadingPreview() {
-    JoyRunTheme { FriendsContent(FriendsUiState.Loading, onRetry = {}, onFriendClick = {}) }
+    PreviewTheme { FriendsContent(FriendsUiState.Loading, onRetry = {}, onFriendClick = {}) }
 }
 
 @Preview(showBackground = true)
 @Composable
 private fun FriendsEmptyPreview() {
-    JoyRunTheme { FriendsContent(FriendsUiState.Success(Friendships()), onRetry = {}, onFriendClick = {}) }
+    PreviewTheme { FriendsContent(FriendsUiState.Success(Friendships()), onRetry = {}, onFriendClick = {}) }
 }
 
 @Preview(showBackground = true)
 @Composable
 private fun FriendsErrorPreview() {
-    JoyRunTheme {
+    PreviewTheme {
         FriendsContent(FriendsUiState.Error("Could not load friends"), onRetry = {}, onFriendClick = {})
     }
 }

@@ -26,6 +26,7 @@ class FirestoreFriendsRepository(
     private val userRepository: UserRepository = UserRepository(firestore),
 ) : FriendsRepository {
 
+    //get collections from firestore
     private val users = firestore.collection("users")
     private val friendships = firestore.collection("friendships")
 

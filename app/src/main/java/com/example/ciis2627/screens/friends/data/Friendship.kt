@@ -2,7 +2,7 @@ package com.example.ciis2627.screens.friends.data
 
 /**
  * One relationship between two users, stored as `friendships/{uidA_uidB}`. A friend request is a
- * friendship with status [PENDING].
+ * friendship with status [PENDING]. This is the resulting object saved by Firestore
  */
 data class Friendship(
     /** The uids of both users. */
@@ -23,7 +23,7 @@ data class Friendship(
     }
 }
 
-/** Everyone a user is connected to, split by the state of the friendship. */
+/** Everyone a user is connected to, split by the state of the friendship. This data is used for the UI View later*/
 data class Friendships(
     val friends: List<Friend> = emptyList(),
     /** Users waiting for the signed-in user to accept. */
