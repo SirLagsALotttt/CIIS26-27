@@ -1,5 +1,7 @@
 package com.example.ciis2627.backend
 
+import kotlin.math.hypot
+
 /**
  * A way to run along the streets, as a polyline. [lengthMeters] is the street distance used for arrival
  * times. It can be a little longer than the polyline, because curved paths only have their end points.
@@ -27,6 +29,36 @@ data class StreetPath(val points: List<LatLon>, val lengthMeters: Double) {
         val a = points[i - 1]
         val b = points[i]
         return LatLon(a.lat + f * (b.lat - a.lat), a.lon + f * (b.lon - a.lon))
+    }
+
+    /** What is left of this path after [meters] along it. */
+    fun after(meters: Double): StreetPath {
+        if (meters <= 0 || points.size < 2) return this
+        if (meters >= lengthMeters) return StreetPath(listOf(points.last()), 0.0)
+        val target = meters / lengthMeters * cumulative.last()
+        return StreetPath(listOf(positionAt(meters)) + points.filterIndexed { i, _ -> cumulative[i] > target }, lengthMeters - meters)
+    }
+
+    /** How far along this path the point closest to [position] is. */
+    fun metersNear(position: LatLon): Double {
+        if (points.size < 2 || cumulative.last() <= 0) return 0.0
+        val projection = LocalProjection(position) // the position is at (0, 0)
+        var bestGap = Double.MAX_VALUE
+        var along = 0.0
+        for (i in 1 until points.size) {
+            val (ax, ay) = projection.toMeters(points[i - 1])
+            val (bx, by) = projection.toMeters(points[i])
+            val dx = bx - ax
+            val dy = by - ay
+            val lengthSquared = dx * dx + dy * dy
+            val t = if (lengthSquared == 0.0) 0.0 else (-(ax * dx + ay * dy) / lengthSquared).coerceIn(0.0, 1.0)
+            val gap = hypot(ax + t * dx, ay + t * dy)
+            if (gap < bestGap) {
+                bestGap = gap
+                along = cumulative[i - 1] + t * (cumulative[i] - cumulative[i - 1])
+            }
+        }
+        return along / cumulative.last() * lengthMeters
     }
 }
 

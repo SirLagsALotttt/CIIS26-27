@@ -3,9 +3,18 @@ package com.example.ciis2627.backend
 import kotlin.math.abs
 import kotlin.math.min
 
-/** Runner i: current position pᵢ and pace sᵢ in seconds per metre (5:00 min/km = 0.30 s/m). */
-data class Runner(val id: String, val position: LatLon, val paceSecondsPerMeter: Double) {
+/**
+ * Runner i: current position pᵢ and pace sᵢ in seconds per metre (5:00 min/km = 0.30 s/m). A runner who only
+ * sets off later, e.g. a group that first meets at [position], has a [delaySeconds].
+ */
+data class Runner(
+    val id: String,
+    val position: LatLon,
+    val paceSecondsPerMeter: Double,
+    val delaySeconds: Double = 0.0,
+) {
     init {
+        require(delaySeconds >= 0 && delaySeconds.isFinite()) { "delaySeconds must be >= 0, was $delaySeconds" }
         require(paceSecondsPerMeter > 0 && paceSecondsPerMeter.isFinite()) {
             "paceSecondsPerMeter must be a positive number, was $paceSecondsPerMeter"
         }
@@ -36,7 +45,8 @@ data class MeetingPoint(
 
 /**
  * The point where the group meets soonest: the junction with the lowest Score(n) = max Tᵢ(n), refined along
- * the paths next to it to where the runners' arrival times cross. Null if the network is empty or no
+ * the paths next to it to where the runners' arrival times cross, or a runner's own position if waiting there
+ * for the others is sooner. Null if the network is empty or no
  * junction can be reached by every runner.
  */
 fun JunctionGrid.findMeetingPoint(runners: List<Runner>): MeetingPoint? =
@@ -82,6 +92,7 @@ internal class MeetingPointSolver(
     /** Runner i snapped onto the network, with Tᵢ(n) in seconds for every reachable node. */
     private class RunnerTimes(val runner: Runner, val snap: StreetSnap, val secondsTo: Map<Int, Double>) {
         val pace get() = runner.paceSecondsPerMeter
+        val delay get() = runner.delaySeconds
 
         fun at(node: Int) = secondsTo[node] ?: Double.POSITIVE_INFINITY
     }
@@ -93,7 +104,8 @@ internal class MeetingPointSolver(
         times = runners.mapNotNull { runner ->
             val snap = network.snap(runner.position) ?: return@mapNotNull null
             // Dijkstra with cost = ℓ × sᵢ is the same as distance × sᵢ.
-            RunnerTimes(runner, snap, network.distancesFrom(snap).mapValues { it.value * runner.paceSecondsPerMeter })
+            val seconds = network.distancesFrom(snap).mapValues { runner.delaySeconds + it.value * runner.paceSecondsPerMeter }
+            RunnerTimes(runner, snap, seconds)
         }
     }
 
@@ -122,6 +134,16 @@ internal class MeetingPointSolver(
                 }
             }
         }
+
+        // Or everyone comes to where one runner is (a group that sets off late can be waited for there).
+        for (snap in times.map { it.snap }) {
+            val point = PathPoint(snap.fromId, snap.toId, snap.offsetMeters)
+            val score = evaluate(point)?.scoreSeconds ?: continue
+            if (score < bestScore - 1e-9) {
+                bestScore = score
+                best = point
+            }
+        }
         return evaluate(best)
     }
 
@@ -148,7 +170,7 @@ internal class MeetingPointSolver(
      */
     private fun timeOnPath(r: RunnerTimes, u: Int, v: Int, length: Double, x: Double): Double {
         var t = min(r.at(u) + x * r.pace, r.at(v) + (length - x) * r.pace)
-        if (r.snap.isOn(u, v)) t = min(t, (r.snap.gapMeters + abs(x - r.snap.offsetFrom(u))) * r.pace)
+        if (r.snap.isOn(u, v)) t = min(t, r.delay + (r.snap.gapMeters + abs(x - r.snap.offsetFrom(u))) * r.pace)
         return t
     }
 
@@ -164,8 +186,8 @@ internal class MeetingPointSolver(
             if (r.at(v).isFinite()) lines += (r.at(v) + length * r.pace) to -r.pace
             if (r.snap.isOn(u, v)) {
                 val offset = r.snap.offsetFrom(u)
-                lines += (r.snap.gapMeters + offset) * r.pace to -r.pace
-                lines += (r.snap.gapMeters - offset) * r.pace to r.pace
+                lines += r.delay + (r.snap.gapMeters + offset) * r.pace to -r.pace
+                lines += r.delay + (r.snap.gapMeters - offset) * r.pace to r.pace
                 xs += offset
             }
         }

@@ -33,6 +33,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.example.ciis2627.data.RouteOption
 import com.example.ciis2627.ui.*
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
 import com.google.android.libraries.navigation.*
 import androidx.compose.ui.graphics.toArgb
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
@@ -122,36 +123,49 @@ private fun GoogleGuidanceMap(activity: FragmentActivity, active: Boolean, route
     }
     // Accepted demo runners: everyone's street way to the meeting point, the meeting point and the demo runners.
     val overlays = remember { mutableListOf<() -> Unit>() }
-    val runnerMarkers = remember { mutableListOf<com.google.android.gms.maps.model.Marker>() }
-    LaunchedEffect(map, partner.plan, partner.stage) {
+    val runnerMarkers = remember { mutableMapOf<Int, com.google.android.gms.maps.model.Marker>() } // by DemoRunner.index
+    var previewing by remember { mutableStateOf(false) }
+    LaunchedEffect(map, partner.shownRoute, partner.stage) {
         val googleMap = map ?: return@LaunchedEffect
         overlays.forEach { it() }; overlays.clear()
-        val plan = partner.plan ?: return@LaunchedEffect
-        if (partner.stage != JoinStage.Meeting) return@LaunchedEffect
+        val joinRoute = partner.shownRoute
+        // While choosing how a new runner joins, show the whole option instead of following the host.
+        if (partner.stage == JoinStage.Choosing) {
+            delay(100) // the map gets its new size next to the options first
+            val bounds = LatLngBounds.builder()
+            joinRoute.meetings.flatMap { it.legs }.flatMap { it.path.points }.forEach { bounds.include(it.toLatLng()) }
+            googleMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), 60))
+            previewing = true
+        } else if (previewing) {
+            googleMap.followMyLocation(GoogleMap.CameraPerspective.TOP_DOWN_NORTH_UP)
+            previewing = false
+        }
+        if (partner.stage != JoinStage.Meeting && partner.stage != JoinStage.Choosing) return@LaunchedEffect
         val dashed = listOf(Dash(24f), Gap(12f))
-        val ways = listOf(plan.hostPath to HostMeetingColor) +
-            plan.runners.map { runner -> runner.path to demoRunnerColor(runner.index).first }
-        for ((path, color) in ways) {
-            val line = googleMap.addPolyline(PolylineOptions().addAll(path.points.map { it.toLatLng() })
-                .color(color.toArgb()).width(11f).pattern(dashed).zIndex(2f))
+        for (leg in joinRoute.meetings.flatMap { it.legs }) {
+            val line = googleMap.addPolyline(PolylineOptions().addAll(leg.path.points.map { it.toLatLng() })
+                .color(partner.legColor(leg).toArgb()).width(11f).pattern(dashed).zIndex(2f))
             overlays += { line.remove() }
         }
-        googleMap.addMarker(MarkerOptions().position(plan.meeting.position.toLatLng()).title("Meeting point")
-            .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_VIOLET)))?.let { overlays += { it.remove() } }
+        for (meeting in joinRoute.meetings) {
+            googleMap.addMarker(MarkerOptions().position(meeting.position.toLatLng())
+                .title(meetingTitle(joinRoute, meeting)).snippet(describeMeeting(meeting))
+                .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_VIOLET)))?.let { overlays += { it.remove() } }
+        }
     }
-    // Companions first, then the demo runner on their way: a runner keeps their place in this list once met.
     val runners = partner.markers
     LaunchedEffect(map, runners) {
         val googleMap = map ?: return@LaunchedEffect
-        while (runnerMarkers.size > runners.size) runnerMarkers.removeAt(runnerMarkers.lastIndex).remove()
-        runners.forEachIndexed { i, runner ->
-            runnerMarkers.getOrNull(i)?.setPosition(runner.position.toLatLng())
-                ?: googleMap.addMarker(MarkerOptions().position(runner.position.toLatLng()).zIndex(3f)
-                    .title(runner.name)
-                    .icon(BitmapDescriptorFactory.defaultMarker(demoRunnerColor(runner.index).second)))?.let { runnerMarkers += it }
+        (runnerMarkers.keys - runners.map { it.index }.toSet()).forEach { runnerMarkers.remove(it)?.remove() }
+        for (runner in runners) {
+            val marker = runnerMarkers[runner.index]
+            if (marker != null) marker.setPosition(runner.position.toLatLng())
+            else googleMap.addMarker(MarkerOptions().position(runner.position.toLatLng()).zIndex(3f)
+                .title(runner.name)
+                .icon(BitmapDescriptorFactory.defaultMarker(demoRunnerColor(runner.index).second)))?.let { runnerMarkers[runner.index] = it }
         }
     }
-    DisposableEffect(Unit) { onDispose { overlays.forEach { it() }; overlays.clear(); runnerMarkers.forEach { it.remove() }; runnerMarkers.clear() } }
+    DisposableEffect(Unit) { onDispose { overlays.forEach { it() }; overlays.clear(); runnerMarkers.values.forEach { it.remove() }; runnerMarkers.clear() } }
 }
 
 private fun setNativeAudio(nav: Navigator?, enabled: Boolean) {
@@ -257,14 +271,20 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
         voice.clearNavigation(); stepKey = ""; phase = 0; feedSignature = ""
         lastFeed = SystemClock.elapsedRealtime(); lastMovement = lastFeed; lastProgressAt = lastFeed; progressDistance = distance
     }
-    /** Sends Google guidance to the meeting point first, then on to the stops not reached yet. */
-    fun routeViaMeeting(plan: JoinPlan) {
+    /** Moves the simulated host along the current Google route; with companions at the slowest one's pace. */
+    fun simulate(nav: Navigator) {
+        nav.simulator.simulateLocationsAlongExistingRoute(SimulationOptions().speedMultiplier(2f * partner.paceFactor.toFloat()))
+    }
+    /** Sends Google guidance to the host's next meeting point first, then on to the stops not reached yet. */
+    fun routeViaMeeting() {
         val nav = navigator ?: return
-        val meeting = plan.meeting.position
+        val next = partner.hostMeeting ?: return
+        val names = partner.namesToMeet(next)
+        val meeting = next.position
         val rest = stops(route).let { if (singleDestinationTest) it.take(1) else it }.drop(leg)
         val waypoint = Waypoint.builder().setLatLng(meeting.lat, meeting.lon).setTitle(MEETING_WAYPOINT_TITLE).build()
         // Much closer than the demo runners: a detour through a via point, so everyone arrives together.
-        val detour = plan.hostVia?.let { Waypoint.builder().setLatLng(it.lat, it.lon).setTitle(DETOUR_WAYPOINT_TITLE).build() }
+        val detour = partner.hostLeg?.via?.let { Waypoint.builder().setLatLng(it.lat, it.lon).setTitle(DETOUR_WAYPOINT_TITLE).build() }
         meetingIsLastStop = rest.isEmpty()
         reroutes++
         if (demo) nav.simulator.pause()
@@ -274,8 +294,8 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
                 resetFeed()
                 if (description.routeStatus == Navigator.RouteStatus.OK) {
                     nav.startGuidance()
-                    if (demo && running) nav.simulator.simulateLocationsAlongExistingRoute(SimulationOptions().speedMultiplier(2f))
-                    voice.announce("demo-meet-$reroutes", "Meeting point set. Follow the guidance to meet ${plan.runners.joinToString(" and ") { it.name }}.", 70)
+                    if (demo && running) simulate(nav)
+                    voice.announce("demo-meet-$reroutes", "Meeting point set. Follow the guidance to meet $names.", 70)
                 } else {
                     android.util.Log.w("JoyRunNav", "Route to meeting point failed: ${description.routeStatus}")
                     if (demo && running) nav.simulator.resume()
@@ -284,10 +304,16 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
             }
         }
     }
-    /** Both are at the meeting point: carry on with the run together. */
+    /** Everyone is at the meeting point: on to the next one, or carry on with the run together. */
     fun continueTogether() {
-        val names = partner.plan?.runners.orEmpty().joinToString(" and ") { it.name }
-        partner.met(); hostAtMeeting = false
+        val names = partner.met().joinToString(" and ") { it.name }
+        hostAtMeeting = false
+        partner.hostMeeting?.let {
+            // Only a checkpoint: run on together to the others first.
+            voice.announce("demo-met-$names", "You have met $names. Run on together to meet ${partner.namesToMeet(it)}.", 80)
+            routeViaMeeting()
+            return
+        }
         voice.announce("demo-met-$names", "You have met $names. Continue your run together.", 80)
         val nav = navigator ?: return
         if (meetingIsLastStop) { finish(); return }
@@ -295,7 +321,12 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
         resetFeed()
         nav.continueToNextDestination()
         nav.startGuidance()
-        if (demo) nav.simulator.simulateLocationsAlongExistingRoute(SimulationOptions().speedMultiplier(2f))
+        if (demo) simulate(nav)
+    }
+    /** The host carries on to the meeting point they were already heading to. */
+    fun resumeToMeeting() {
+        resetFeed()
+        if (demo && running && !hostAtMeeting) navigator?.simulator?.resume()
     }
     // Moves the demo runners while the run is going; meets the host once everyone is at the meeting point.
     LaunchedEffect(partner.stage, running) {
@@ -453,7 +484,7 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
                                         feedSignature = ""; lastProgressAt = SystemClock.elapsedRealtime(); progressDistance = distance
                                         nav.continueToNextDestination()
                                         nav.startGuidance()
-                                        if (demo) nav.simulator.simulateLocationsAlongExistingRoute(SimulationOptions().speedMultiplier(2f))
+                                        if (demo) simulate(nav)
                                     }
                                     else if (event.isFinalDestination) finish()
                                     else {
@@ -462,7 +493,7 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
                                         feedSignature = ""; lastProgressAt = SystemClock.elapsedRealtime(); progressDistance = distance
                                         nav.continueToNextDestination()
                                         nav.startGuidance()
-                                        if (demo) nav.simulator.simulateLocationsAlongExistingRoute(SimulationOptions().speedMultiplier(2f))
+                                        if (demo) simulate(nav)
                                     }
                                 }
                             }
@@ -553,9 +584,9 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
                     Text(status, style = MaterialTheme.typography.bodySmall)
                 }
                 if (demo) {
-                    if (ready && running && !hostAtMeeting && SystemClock.elapsedRealtime() - lastMovement > 8000) {
+                    if (ready && running && !hostAtMeeting && partner.stage != JoinStage.Choosing && SystemClock.elapsedRealtime() - lastMovement > 8000) {
                         Text("Simulator not moving — restart simulation", style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { navigator?.simulator?.simulateLocationsAlongExistingRoute(SimulationOptions().speedMultiplier(2f)); lastMovement = SystemClock.elapsedRealtime() }) { Text("Restart simulation") }
+                        TextButton(onClick = { navigator?.let { simulate(it) }; lastMovement = SystemClock.elapsedRealtime() }) { Text("Restart simulation") }
                     }
                 }
                 if (demoJoin) Row { Text("$demoAsking wants to join", Modifier.weight(1f)); TextButton(onClick = {
@@ -568,20 +599,33 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
                     val hostSpeed = if (seconds > 10 && distance > 50) distance / seconds else 2.8
                     askAgainLater()
                     scope.launch {
-                        val plan = partner.start(host, hostSpeed)
-                        // A meeting planned again while waiting at the old meeting point: go on to the new one.
-                        if (plan != null) { hostAtMeeting = false; routeViaMeeting(plan) }
-                        else { voice.announce("demo-meet-failed-${partner.requests}", "The meeting point could not be planned.", 60) }
+                        val planned = partner.start(host, hostSpeed, hostMeters = if (hostAtMeeting) partner.hostLeg?.path?.lengthMeters else null)
+                        when {
+                            !planned -> voice.announce("demo-meet-failed-${partner.requests}", "The meeting point could not be planned.", 60)
+                            partner.stage == JoinStage.Choosing -> {
+                                // Hold position: both options are planned from here.
+                                if (demo) navigator?.simulator?.pause()
+                                voice.announce("demo-choose-${partner.requests}", "Choose how $demoAsking should join.", 60)
+                            }
+                            else -> { hostAtMeeting = false; routeViaMeeting() }
+                        }
                     }
                 }) { Text("Accept") }; TextButton(onClick = { demoJoin = false; askAgainLater() }) { Text("Dismiss") } }
+                DemoPartnerOptions(partner, enabled = running, onChoose = {
+                    partner.choose(); askAgainLater()
+                    // The kept meeting point is already Google's next destination; otherwise there is a new one.
+                    if (partner.plan?.strategy == JoinStrategy.KeepMeetingPoint) resumeToMeeting()
+                    else { hostAtMeeting = false; routeViaMeeting() }
+                }, onDecline = { partner.decline(); askAgainLater(); resumeToMeeting() })
                 if (hostAtMeeting && partner.stage == JoinStage.Meeting) Text("Waiting at the meeting point…", style = MaterialTheme.typography.bodySmall)
                 DemoPartnerStatus(partner, hostRemainingMeters = null)
                 if (ready && !finished && singleDestinationTest) {
                     Text("Single-destination test (not full loop)", style = MaterialTheme.typography.bodySmall)
                 }
-                if (ready && !finished) TextButton(onClick = { nativeTest = !nativeTest; voice.clearNavigation() }) { Text(if (nativeTest) "Try JoyRun unified voice" else "Use Google native voice") }
-                Text(timer, style = MaterialTheme.typography.displayMedium, color = JoyGreen)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                val choosing = partner.stage == JoinStage.Choosing // less text on screen, so the options' routes are well visible
+                if (ready && !finished && !choosing) TextButton(onClick = { nativeTest = !nativeTest; voice.clearNavigation() }) { Text(if (nativeTest) "Try JoyRun unified voice" else "Use Google native voice") }
+                if (!choosing) Text(timer, style = MaterialTheme.typography.displayMedium, color = JoyGreen)
+                if (!choosing) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Text(String.format(Locale.US, "%.2f km", distance / 1000))
                     Text(if (pace > 0) String.format(Locale.US, "%d:%02d /km", pace / 60, pace % 60) else "— /km")
                 }
@@ -597,7 +641,7 @@ fun GuidedRunScreen(route: RouteOption, demo: Boolean, runMode: String, onFinish
                         if (!permitted) requestLocation()
                         else if (!ready) { attempt++; locationUpdates = 0; startupUpdates = 0; rawUpdates = 0; feedCount = 0; phase = 0; stepKey = ""; cueText = "" }
                         else if (running) { stopClock(); if (demo) navigator?.simulator?.pause(); navigator?.stopGuidance() }
-                        else { lastFeed = SystemClock.elapsedRealtime(); lastMovement = lastFeed; lastProgressAt = lastFeed; progressDistance = distance; feedSignature = ""; feedStalled = false; navigator?.startGuidance(); if (demo) navigator?.simulator?.resume(); startClock() }
+                        else { lastFeed = SystemClock.elapsedRealtime(); lastMovement = lastFeed; lastProgressAt = lastFeed; progressDistance = distance; feedSignature = ""; feedStalled = false; navigator?.startGuidance(); if (demo && partner.stage != JoinStage.Choosing) navigator?.simulator?.resume(); startClock() }
                     }) { Text(if (!permitted) "Enable GPS" else if (!ready) "Retry navigation" else if (running) "Pause run" else "Resume run") }
                     OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Stop run") }
                 }

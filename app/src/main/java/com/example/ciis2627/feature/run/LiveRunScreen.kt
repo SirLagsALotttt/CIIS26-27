@@ -136,6 +136,7 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
     // lap the fixed test square.
     val randomSpawn = demo && route == null && runMode == "group"
     var spawnedRun by remember { mutableStateOf<List<LatLng>?>(null) }
+    val spawning = randomSpawn && spawnedRun == null // loading the streets: the run can't start yet
     val points = remember(route, demo, spawnedRun) {
         route?.points?.map { LatLng(it.lat,it.lng) }
             ?: if (randomSpawn) spawnedRun.orEmpty()
@@ -155,6 +156,14 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
         if (muted || !voice.ready) return false
         voice.announce("speech-${SystemClock.elapsedRealtime()}", text, if (flush) 90 else 40)
         return true
+    }
+    /** A new meeting plan starts: the host runs the first of its ways. */
+    fun followPlan() {
+        val leg = partner.hostLeg ?: return
+        val meeting = partner.hostMeeting ?: return
+        rejoined = false; detourMeters = 0.0
+        voice.announce("demo-meet-${partner.requests}", "Meeting point set. Follow the purple line for ${leg.path.lengthMeters.roundToInt()} meters to meet ${partner.namesToMeet(meeting)}" +
+            (if (leg.via != null) ", with a detour so you all arrive together." else "."), 70)
     }
     LaunchedEffect(distance, running) {
         val km = (distance / 1000).toInt()
@@ -250,14 +259,14 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
         val total = cumulative.last()
         // The host's street path to the meeting point, then back to where they left the route.
         fun detour(): com.example.ciis2627.backend.StreetPath? = when (partner.stage) {
-            JoinStage.Meeting -> partner.plan?.hostPath
+            JoinStage.Meeting -> partner.hostLeg?.path
             JoinStage.Together -> if (rejoined) null else partner.plan?.returnPath
             else -> null
         }
         while(running && demo) {
             val way = detour()
             when {
-                partner.stage == JoinStage.Planning -> Unit // hold position: the meeting is planned from here
+                partner.holding -> Unit // hold position: the meeting is planned from here
                 way != null -> {
                     val p = way.positionAt(detourMeters).toLatLng()
                     current = p
@@ -268,9 +277,12 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
                         if (partner.stage == JoinStage.Meeting) {
                             // Wait at the meeting point until all demo runners are there too.
                             if (partner.atMeetingPoint) {
-                                partner.met(); detourMeters = 0.0
-                                val names = partner.plan?.runners.orEmpty().joinToString(" and ") { it.name }
-                                voice.announce("demo-met-$names", "You have met $names. Run back to your route together.", 80)
+                                val names = partner.met().joinToString(" and ") { it.name }
+                                detourMeters = 0.0
+                                // Others still to meet: this was only a checkpoint, run on to them together.
+                                val others = partner.hostMeeting?.let { partner.namesToMeet(it) }
+                                voice.announce("demo-met-$names", "You have met $names. " +
+                                    if (others != null) "Run on together at the same pace to meet $others." else "Run back to your route together.", 80)
                             }
                         } else {
                             rejoined = true; detourMeters = 0.0
@@ -298,10 +310,10 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
             }
             delay(500)
             if(!running) continue
-            val step = speed * 0.5
+            val step = speed * partner.paceFactor * 0.5 // together everyone runs at the slowest one's pace
             val next = detour()
             when {
-                partner.stage == JoinStage.Planning -> Unit
+                partner.holding -> Unit
                 next != null -> {
                     val moved = min(step, (next.lengthMeters - detourMeters).coerceAtLeast(0.0))
                     detourMeters += moved; distance += moved; routeOffset += moved
@@ -340,14 +352,14 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
     val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(points.firstOrNull() ?: LatLng(49.9456,11.5713),15f) }
     var loaded by remember { mutableStateOf(false) }
     var follow by remember { mutableStateOf(true) }
-    LaunchedEffect(current,loaded,follow) {
+    LaunchedEffect(current,loaded,follow,partner.stage,partner.selectedOption) {
         if(!loaded || !follow) return@LaunchedEffect
         val here = current ?: return@LaunchedEffect
-        val plan = partner.plan
-        if(partner.stage == JoinStage.Meeting && plan != null) {
-            // Keep you, every demo runner and the meeting point in view while everyone heads there.
-            val bounds = LatLngBounds.builder().include(here).include(plan.meeting.position.toLatLng())
-            partner.positions.forEach { bounds.include(it.toLatLng()) }
+        if(partner.stage == JoinStage.Meeting || partner.stage == JoinStage.Choosing) {
+            // Keep you, every demo runner and the meeting points in view while everyone heads there.
+            val bounds = LatLngBounds.builder().include(here)
+            partner.shownRoute.meetings.forEach { bounds.include(it.position.toLatLng()) }
+            partner.markers.forEach { bounds.include(it.position.toLatLng()) }
             camera.animate(CameraUpdateFactory.newLatLngBounds(bounds.build(), 80), 500)
         } else camera.animate(CameraUpdateFactory.newLatLngZoom(here,17f),500)
     }
@@ -355,8 +367,9 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
     val timer = String.format(Locale.US,"%02d:%02d:%02d",time/3600,time/60%60,time%60)
     val paceSeconds = if(distance >= 20) (elapsed/1000.0/(distance/1000)).roundToInt() else 0
     val pace = if(paceSeconds > 0) String.format(Locale.US,"%d:%02d",paceSeconds/60,paceSeconds%60) else "—"
+    val choosing = partner.stage == JoinStage.Choosing // less text on screen, so the options' routes are well visible
     Box(Modifier.fillMaxSize()) {
-        GoogleMap(Modifier.fillMaxSize(), cameraPositionState = camera, onMapLoaded = { loaded = true }, contentPadding = PaddingValues(top=200.dp,bottom=if(compact) 170.dp else 420.dp), properties = MapProperties(isMyLocationEnabled=permitted && !demo), uiSettings = MapUiSettings(zoomControlsEnabled=false,myLocationButtonEnabled=false,mapToolbarEnabled=false)) {
+        GoogleMap(Modifier.fillMaxSize(), cameraPositionState = camera, onMapLoaded = { loaded = true }, contentPadding = PaddingValues(top=if(choosing) 130.dp else 200.dp,bottom=if(choosing) 350.dp else if(compact) 170.dp else 420.dp), properties = MapProperties(isMyLocationEnabled=permitted && !demo), uiSettings = MapUiSettings(zoomControlsEnabled=false,myLocationButtonEnabled=false,mapToolbarEnabled=false)) {
             if(demo) current?.let { p ->
                 val marker = remember { MarkerState(position = p) }
                 SideEffect { marker.position = p }
@@ -368,19 +381,20 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
         }
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Surface(color=JoyGreen,shape=MaterialTheme.shapes.medium) { Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) { Text(if(demo) "DEMO · ${if(runMode == "group") "Group" else "Solo"} run" else if(route==null) "Random run" else "Route navigation",color=Color.White); TextButton(onClick={ muted=!muted; voice.mute(muted) }) { Text(if(muted) "Voice off" else "Voice on",color=JoyLime) } } }
-            Surface(shape=MaterialTheme.shapes.medium,color=Color.White) { Text(when { route==null -> if(demo) "Simulated free run · no turn directions" else "Free run · no destination"; route.source!="ors" && route.source!="voice-test" -> "Demo route · no navigation"; steps.isEmpty() -> "Generate a new route for voice directions"; arrived -> "Route completed"; offRoute -> "Off route · check map"; else -> "${(cumulative[steps[nextStep].pointIndex] - progress).coerceAtLeast(0.0).roundToInt()} m · ${steps[nextStep].instruction}" },Modifier.fillMaxWidth().padding(12.dp),color=JoyGreen) }
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { FilledTonalButton(onClick={follow=!follow}) { Text(if(follow) "Explore map" else "Follow me") } }
+            if(!choosing) Surface(shape=MaterialTheme.shapes.medium,color=Color.White) { Text(when { route==null -> if(demo) "Simulated free run · no turn directions" else "Free run · no destination"; route.source!="ors" && route.source!="voice-test" -> "Demo route · no navigation"; steps.isEmpty() -> "Generate a new route for voice directions"; arrived -> "Route completed"; offRoute -> "Off route · check map"; else -> "${(cumulative[steps[nextStep].pointIndex] - progress).coerceAtLeast(0.0).roundToInt()} m · ${steps[nextStep].instruction}" },Modifier.fillMaxWidth().padding(12.dp),color=JoyGreen) }
+            if(!choosing) Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { FilledTonalButton(onClick={follow=!follow}) { Text(if(follow) "Explore map" else "Follow me") } }
         }
         Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(14.dp),color=JoyBackground,shape=MaterialTheme.shapes.extraLarge,shadowElevation=5.dp) {
             Column(Modifier.padding(if(compact) 10.dp else 16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(if(compact) 4.dp else 8.dp)) {
                 if(compact && !finished) {
                     // Small panel so the map stays visible: time, distance and pace in one row.
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                    if(!choosing) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         Text(timer,style=MaterialTheme.typography.titleLarge,color=JoyGreen)
                         Text("${String.format(Locale.US,"%.2f",distance/1000)} km",style=MaterialTheme.typography.titleMedium)
                         Text("$pace /km",style=MaterialTheme.typography.titleMedium)
                         TextButton(onClick={compact=false}) { Text("More") }
                     }
+                    if(spawning) Text(gpsMessage,style=MaterialTheme.typography.bodySmall)
                 } else {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         Text(if(finished) "Run complete" else if(running) "YOUR RUN · LIVE" else "YOUR RUN · PAUSED",color=JoyGreen)
@@ -395,22 +409,28 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
                 }
                 if (demoJoin) Row { Text("$demoAsking wants to join", Modifier.weight(1f)); TextButton(onClick={
                     demoJoin=false
+                    askAgainLater() // before anything else, or the next demo runner asks right away
                     val name = demoAsking
                     voice.announce("demo-accept-$name", "$name accepted. Finding a meeting point.",60)
-                    val host = (current ?: points.firstOrNull())?.toLatLon()
                     // Still off the run (meeting someone or running back): everyone returns to where you left it.
                     val onRun = partner.stage == JoinStage.Idle || partner.stage == JoinStage.Failed ||
                         (partner.stage == JoinStage.Together && rejoined)
-                    if (host != null) scope.launch {
+                    scope.launch {
+                        val host = (current ?: points.firstOrNull())?.toLatLon() ?: return@launch
                         if (onRun || leftRouteAt == null) leftRouteAt = host
-                        askAgainLater()
-                        val plan = partner.start(host, speed.toDouble(), returnTo = leftRouteAt ?: host)
-                        if (plan != null) { rejoined = false; detourMeters = 0.0 }
-                        if (plan != null) voice.announce("demo-meet-$name", "Meeting point set. Follow the purple line for ${plan.hostPath.lengthMeters.roundToInt()} meters to meet ${plan.runners.joinToString(" and ") { it.name }}" + (if (plan.hostVia != null) ", with a detour so you all arrive together." else "."), 70)
-                        else { voice.announce("demo-meet-failed-$name", "The meeting point could not be planned.", 60) }
+                        val planned = partner.start(host, speed.toDouble(), returnTo = leftRouteAt ?: host, hostMeters = detourMeters)
+                        when {
+                            !planned -> voice.announce("demo-meet-failed-$name", "The meeting point could not be planned.", 60)
+                            partner.stage == JoinStage.Choosing -> {
+                                compact = true // room for the map next to the options
+                                voice.announce("demo-choose-$name", "Choose how $name should join.", 60)
+                            }
+                            else -> followPlan()
+                        }
                     }
                 }) { Text("Accept") }; TextButton(onClick={ demoJoin=false; askAgainLater() }) { Text("Dismiss") } }
-                DemoPartnerStatus(partner, hostRemainingMeters = partner.plan?.let { (it.hostPath.lengthMeters - detourMeters).coerceAtLeast(0.0) })
+                DemoPartnerOptions(partner, onChoose = { partner.choose(); askAgainLater(); followPlan() }, onDecline = { partner.decline(); askAgainLater() })
+                DemoPartnerStatus(partner, hostRemainingMeters = partner.hostLeg?.let { (it.path.lengthMeters - detourMeters).coerceAtLeast(0.0) })
                 if (route != null && !compact) {
                     Text("${steps.size} navigation steps · $ttsStatus", style=MaterialTheme.typography.bodySmall)
                     Text("Automatic cues queued: $automaticCount", style=MaterialTheme.typography.bodySmall)
@@ -422,11 +442,11 @@ fun LiveRunScreen(selectedRoute: RouteOption?, onFinish: () -> Unit, initialDemo
                 }
                 if(finished) Button(onClick=onFinish,modifier=Modifier.fillMaxWidth()) { Text("Back to map") }
                 else if(compact) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Button(onClick={ if(!permitted && !demo) requestLocation() else if(running) pause() else resume() },modifier=Modifier.weight(1f)) { Text(if(!permitted && !demo) "Enable GPS" else if(running) "Pause" else "Resume") }
+                    Button(onClick={ if(!permitted && !demo) requestLocation() else if(running) pause() else resume() },enabled=!spawning,modifier=Modifier.weight(1f)) { Text(if(!permitted && !demo) "Enable GPS" else if(spawning) "Starting…" else if(running) "Pause" else "Resume") }
                     OutlinedButton(onClick={confirmStop=true},modifier=Modifier.weight(1f)) { Text("Stop") }
                 }
                 else {
-                    Button(onClick={ if(!permitted && !demo) requestLocation() else if(running) pause() else resume() },modifier=Modifier.fillMaxWidth()) { Text(if(!permitted && !demo) "Enable GPS" else if(running) "Pause run" else "Resume run") }
+                    Button(onClick={ if(!permitted && !demo) requestLocation() else if(running) pause() else resume() },enabled=!spawning,modifier=Modifier.fillMaxWidth()) { Text(if(!permitted && !demo) "Enable GPS" else if(spawning) "Starting…" else if(running) "Pause run" else "Resume run") }
                     OutlinedButton(onClick={confirmStop=true},modifier=Modifier.fillMaxWidth()) { Text("Stop run") }
                 }
             }
